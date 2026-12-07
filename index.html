@@ -62,15 +62,32 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #card .x{position:absolute;top:8px;right:8px;width:40px;height:40px;border:0;background:none;color:var(--muted);font-size:22px;cursor:pointer}
 #load{position:fixed;inset:0;display:grid;place-items:center;color:var(--muted);z-index:1;pointer-events:none;font:14px var(--mono)}
 #more{display:none}
+#crumbs{position:fixed;top:16px;left:396px;z-index:2;display:none;align-items:center;gap:2px;flex-wrap:wrap;max-width:calc(100% - 412px);background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:999px;padding:4px 6px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+#crumbs.on{display:flex}
+#crumbs button{border:0;background:none;color:var(--honey-2);cursor:pointer;min-height:34px;padding:0 10px;border-radius:999px;font:500 14px Inter,sans-serif}
+#crumbs button:hover{background:var(--surface-hi)}
+#crumbs b{padding:0 10px;font:600 14px Inter,sans-serif;color:var(--wax)}
+#crumbs i{color:var(--muted);font-style:normal;opacity:.6}
+#crumbs .hint{font:12px var(--mono);color:var(--muted);padding:0 10px 0 6px}
+#labels{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+#labels button{position:absolute;left:0;top:0;pointer-events:auto;border:0;background:none;cursor:pointer;white-space:nowrap;font:500 12px/1 Inter,sans-serif;color:var(--wax);text-shadow:0 0 6px #120c07,0 0 3px #120c07,0 1px 2px #000;padding:3px 4px;visibility:hidden;will-change:transform}
+#labels button.lc{font:600 12px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--honey-2)}
+#labels button.nb{color:var(--muted);font-style:italic}
+#labels button.on{color:var(--honey);font-weight:700;font-size:14px}
+#labels button:hover{color:var(--honey-2)}
+.tm{color:#c9b595}
 @media (max-width:700px){
   #panel{top:auto;bottom:0;left:0;right:0;width:auto;border-radius:20px 20px 0 0;max-height:62%}
   h1{font-size:23px}.hd{padding:14px 16px 12px}.ctl{padding:10px 16px}.brand{margin-bottom:8px;padding-right:96px}.brand .bt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #more{display:block;position:absolute;top:10px;right:10px;min-height:38px;border:1px solid var(--line);border-radius:999px;background:var(--bg-2);padding:0 14px;cursor:pointer;font-size:13px;color:var(--honey-2)}
   #panel.min .ctl,#panel.min .lh,#panel.min #list{display:none}
-  #card{left:10px;right:10px;width:auto;top:10px;bottom:auto}
+  #card{left:10px;right:10px;width:auto;top:62px;bottom:auto}
+  #crumbs{top:10px;left:10px;max-width:calc(100% - 20px)}#crumbs .hint:not(.h0){display:none}
 }
 </style>
 <div id="stage"></div>
+<div id="labels"></div>
+<nav id="crumbs" aria-label="Region"></nav>
 <div id="load">Waking the hive…</div>
 <aside id="panel" class="min">
   <button id="more" aria-expanded="false">Controls</button>
@@ -114,7 +131,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const R = 1, DEG = Math.PI / 180;
-const S = { all: [], shown: [], mode: 'mag', minM: 0, sort: 'time', live: false, feed: '2.5_week', tCut: Infinity, tMin: 0, tMax: 0, sel: null, playing: false };
+const S = { all: [], shown: [], list: [], reg: [], cnt: { k: {}, c: {}, s: {} }, mode: 'mag', minM: 0, sort: 'time', live: false, feed: '2.5_week', tCut: Infinity, tMin: 0, tMax: 0, sel: null, playing: false, ms: 1, focus: { lvl: 0 } };
+let G = null; // country / state geometry, once loaded
 
 /* ---------- three.js scene ---------- */
 if (!window.THREE) { $('load').textContent = 'Could not load the 3D engine. Check your connection.'; throw new Error('no three'); }
@@ -123,13 +141,15 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 stage.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(42, 1, 0.01, 100);
+const cam = new THREE.PerspectiveCamera(42, 1, 0.005, 100);
 cam.position.set(0.8, 1.2, 3.4);
 const ctl = new THREE.OrbitControls(cam, renderer.domElement);
 Object.assign(ctl, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 1.25, maxDistance: 7, rotateSpeed: 0.55, zoomSpeed: 0.8, autoRotate: true, autoRotateSpeed: 0.35 });
 const globe = new THREE.Group(); scene.add(globe);
 
 const ll2v = (lat, lon, r = R) => { const p = (90 - lat) * DEG, t = (lon + 180) * DEG; return new THREE.Vector3(-r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)); };
+const v2ll = v => { const lat = 90 - Math.acos(THREE.MathUtils.clamp(v.y / v.length(), -1, 1)) / DEG; let lon = Math.atan2(v.z, -v.x) / DEG - 180; if (lon < -180) lon += 360; return [lat, lon]; };
+const smooth = (a, b, x) => { const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // stars
 { const n = 2500, g = new THREE.BufferGeometry(), a = new Float32Array(n * 3);
@@ -151,6 +171,7 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.16, 64, 48), new THREE.S
 })));
 
 // land: rasterise polygons into a mask, then scatter dots on land
+let landMat;
 { const land = JSON.parse($('landData').textContent);
   const W = 1440, H = 720, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.beginPath();
@@ -166,7 +187,8 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(R * 1.16, 64, 48), new THREE.S
   const hc = document.createElement('canvas'); hc.width = hc.height = 64; const hx = hc.getContext('2d'); hx.beginPath();
   for (let k = 0; k < 6; k++) { const a = Math.PI / 3 * k; hx.lineTo(32 + 29 * Math.cos(a), 32 + 29 * Math.sin(a)); } hx.closePath();
   hx.fillStyle = 'rgba(242,169,59,.8)'; hx.fill(); hx.lineWidth = 5; hx.strokeStyle = '#ffd27a'; hx.stroke();
-  globe.add(new THREE.Points(g, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(hc), size: 0.0145, transparent: true, opacity: 0.85, alphaTest: 0.05, depthWrite: false })));
+  landMat = new THREE.PointsMaterial({ map: new THREE.CanvasTexture(hc), size: 0.0145, transparent: true, opacity: 0.85, alphaTest: 0.05, depthWrite: false });
+  globe.add(new THREE.Points(g, landMat));
 }
 
 // tectonic plate boundaries
@@ -202,55 +224,302 @@ const bases = new THREE.InstancedMesh(baseGeo, new THREE.MeshBasicMaterial({ tra
 const ringGeo = new THREE.RingGeometry(0.86, 1, 6), rings = new THREE.Group(); globe.add(rings);
 const selMark = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 6), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
 selMark.visible = false; globe.add(selMark);
-const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), zA = new THREE.Vector3(0, 0, 1);
+const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), zA = new THREE.Vector3(0, 0, 1), sc = new THREE.Vector3();
 const place = (obj, v, s) => { obj.position.copy(v); obj.quaternion.setFromUnitVectors(zA, v.clone().normalize()); obj.scale.setScalar(s); };
 
+// marker geometry shrinks as the camera nears the surface (S.ms: 1 at globe view, small when zoomed on a state)
+function placeMarkers() {
+  const ms = S.ms, mw = Math.pow(ms, 0.75);
+  S.list.forEach((q, i) => {
+    const n = q.n, h = (0.01 + Math.pow(Math.max(q.mag, 0.5), 2.4) * 0.0018) * ms, w = (0.6 + q.mag * 0.22) * mw;
+    qt.setFromUnitVectors(up, n); m4.compose(q.v, qt, sc.set(w, h, w)); spikes.setMatrixAt(i, m4);
+    const s = (0.004 + Math.max(q.mag, 0) * 0.0035) * mw; qt.setFromUnitVectors(zA, n); m4.compose(n.clone().multiplyScalar(R * 1.002), qt, sc.set(s, s, s)); bases.setMatrixAt(i, m4);
+  });
+  spikes.count = bases.count = S.list.length;
+  spikes.instanceMatrix.needsUpdate = bases.instanceMatrix.needsUpdate = true;
+}
 function rebuild() {
   const now = Date.now();
   S.shown = S.all.filter(q => q.mag >= S.minM && q.time <= S.tCut);
-  const list = S.shown.slice(0, MAXQ);
-  list.forEach((q, i) => {
-    const v = q.v, n = v.clone().normalize(), h = 0.01 + Math.pow(Math.max(q.mag, 0.5), 2.4) * 0.0018;
-    qt.setFromUnitVectors(up, n); m4.compose(v, qt, new THREE.Vector3(0.6 + q.mag * 0.22, h, 0.6 + q.mag * 0.22)); spikes.setMatrixAt(i, m4);
-    const s = 0.004 + Math.max(q.mag, 0) * 0.0035; qt.setFromUnitVectors(zA, n); m4.compose(n.clone().multiplyScalar(R * 1.002), qt, new THREE.Vector3(s, s, s)); bases.setMatrixAt(i, m4);
-    const c = colOf(q); spikes.setColorAt(i, c); bases.setColorAt(i, c);
-  });
-  spikes.count = bases.count = list.length;
-  [spikes, bases].forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+  S.list = S.shown.slice(0, MAXQ);
+  S.list.forEach((q, i) => { const c = colOf(q); spikes.setColorAt(i, c); bases.setColorAt(i, c); });
+  [spikes, bases].forEach(m => { if (m.instanceColor) m.instanceColor.needsUpdate = true; });
+  placeMarkers();
   // pulse rings for the freshest quakes inside the window
   rings.clear();
   const ref = Number.isFinite(S.tCut) ? S.tCut : now;
-  list.filter(q => ref - q.time < 6 * 3600e3).sort((a, b) => b.time - a.time).slice(0, 40).forEach((q, k) => {
+  S.list.filter(q => ref - q.time < 6 * 3600e3).sort((a, b) => b.time - a.time).slice(0, 40).forEach((q, k) => {
     const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: colOf(q), transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-    m.userData = { v: q.v.clone().normalize().multiplyScalar(R * 1.003), max: 0.03 + q.mag * 0.012, ph: k * 0.37 }; rings.add(m); });
+    m.userData = { v: q.n.clone().multiplyScalar(R * 1.003), max: 0.03 + q.mag * 0.012, ph: k * 0.37 }; rings.add(m); });
   rings.visible = $('tRings').getAttribute('aria-pressed') === 'true';
+  refreshRegion();
+}
+
+/* ---------- regions: continents → countries → US states ---------- */
+const CONT = {"AF":"716,894,654,800,788,768,834,748,728,729,710,706,Somaliland,694,690,686,678,646,566,562,516,508,504,480,478,466,454,450,434,430,426,404,624,324,288,270,266,231,232,226,818,262,384,180,178,174,148,140,132,120,108,854,072,204,024,012,732","AS":"887,704,860,086,784,795,792,764,762,158,760,144,410,702,682,634,608,586,512,408,524,496,462,458,422,418,417,414,398,400,392,376,275,368,364,360,356,268,N. Cyprus,196,156,446,344,116,104,096,064,050,048,031,051,004,Siachen Glacier,626","SA":"862,858,239,238,740,604,600,328,218,170,152,076,068,032","OC":"548,583,584,580,316,016,776,090,882,598,585,554,570,184,520,296,876,258,540,242,036,Indian Ocean Ter.,574,612","NA":"850,630,840,660,136,060,092,796,500,780,670,662,659,591,558,533,531,484,388,340,332,320,308,666,663,652,222,214,212,304,192,188,124,084,052,044,028,534","EU":"832,831,833,826,804,756,752,724,703,705,688,674,643,642,620,616,578,528,499,498,492,470,807,442,440,438,428,Kosovo,380,372,352,348,300,276,250,248,246,233,234,208,203,191,100,070,056,112,040,020,008,336","AN":"334,260,010"};
+const CN = { NA: 'North America', SA: 'South America', EU: 'Europe', AS: 'Asia', AF: 'Africa', OC: 'Oceania', AN: 'Antarctica' };
+const CF = { NA: [47, -100, 34], SA: [-18, -60, 30], EU: [52, 15, 22], AS: [38, 95, 42], AF: [3, 18, 37], OC: [-22, 150, 28], AN: [-82, 0, 24] }; // centre lat, lon, angular radius
+const CL = { NA: [50, -102], SA: [-12, -58], EU: [53, 18], AS: [46, 92], AF: [6, 21], OC: [-25, 134], AN: [-76, 40] };
+const NICE = { 'United States of America': 'United States', 'Dem. Rep. Congo': 'DR Congo', 'Central African Rep.': 'Central African Republic', 'Bosnia and Herz.': 'Bosnia and Herzegovina', 'Dominican Rep.': 'Dominican Republic', 'Eq. Guinea': 'Equatorial Guinea', 'S. Sudan': 'South Sudan', 'Solomon Is.': 'Solomon Islands' };
+const nice = n => NICE[n] || n;
+
+function buildGeo(world, us) {
+  const RES = 0.2, GW = 1800, GH = 900;
+  const contOf = {};
+  for (const k in CONT) for (const id of CONT[k].split(',')) contOf[id] = k;
+  function decodeArcs(topo) {
+    const [sx, sy] = topo.transform.scale, [tx, ty] = topo.transform.translate;
+    return topo.arcs.map(a => { let x = 0, y = 0; const o = new Float64Array(a.length * 2);
+      a.forEach((p, i) => { x += p[0]; y += p[1]; o[i * 2] = x * sx + tx; o[i * 2 + 1] = y * sy + ty; }); return o; });
+  }
+  function ringOf(arcs, idx) {
+    const out = [];
+    idx.forEach((ai, n) => { const rev = ai < 0, a = arcs[rev ? ~ai : ai], m = a.length / 2;
+      for (let j = n ? 1 : 0; j < m; j++) { const k = rev ? m - 1 - j : j; out.push(a[k * 2], a[k * 2 + 1]); } });
+    return out;
+  }
+  const uv = (lon, lat) => { const c = Math.cos(lat * DEG); return [c * Math.cos(lon * DEG), c * Math.sin(lon * DEG), Math.sin(lat * DEG)]; };
+  const angBetween = (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+  const toLL = v => { const n = Math.hypot(v[0], v[1], v[2]) || 1; return [Math.atan2(v[1], v[0]) / DEG, Math.asin(v[2] / n) / DEG]; };
+  const polysOf = g => g.type === 'Polygon' ? [g.arcs] : g.type === 'MultiPolygon' ? g.arcs : [];
+  function features(topo, objName) {
+    const arcs = decodeArcs(topo);
+    const feats = topo.objects[objName].geometries.map(g => {
+      const parts = polysOf(g).map(p => {
+        const rings = p.map(r => ringOf(arcs, r)), o = rings[0];
+        let A = 0, cx = 0, cy = 0, x0 = 180, x1 = -180, y0 = 90, y1 = -90;
+        for (let i = 0; i < o.length - 2; i += 2) { const xa = o[i], ya = o[i + 1], xb = o[i + 2], yb = o[i + 3], f = xa * yb - xb * ya; A += f; cx += (xa + xb) * f; cy += (ya + yb) * f; }
+        for (let i = 0; i < o.length; i += 2) { x0 = Math.min(x0, o[i]); x1 = Math.max(x1, o[i]); y0 = Math.min(y0, o[i + 1]); y1 = Math.max(y1, o[i + 1]); }
+        const c = Math.abs(A) > 1e-9 ? [cx / (3 * A), cy / (3 * A)] : [o[0], o[1]];
+        return { rings, c, u: uv(c[0], c[1]), area: Math.abs(A / 2) * Math.cos(c[1] * DEG), bb: [x0, y0, x1, y1] };
+      }).sort((a, b) => b.area - a.area);
+      return { id: g.id || g.properties.name, name: g.properties.name, parts, area: parts.reduce((s, p) => s + p.area, 0) };
+    });
+    return { arcs, feats };
+  }
+  const cellOf = (lon, lat) => Math.min(GH - 1, Math.max(0, Math.floor((90 - lat) / RES))) * GW + Math.min(GW - 1, Math.max(0, Math.floor((lon + 180) / RES)));
+  // scanline even-odd fill of each feature into an ownership grid (value = feature index + 1)
+  function rasterise(feats) {
+    const own = new Uint16Array(GW * GH);
+    feats.forEach((f, fi) => {
+      let hit = false;
+      for (const p of f.parts) {
+        const rows = new Map();
+        for (const r of p.rings) for (let i = 0; i < r.length - 2; i += 2) {
+          const xa = (r[i] + 180) / RES, ya = (90 - r[i + 1]) / RES, xb = (r[i + 2] + 180) / RES, yb = (90 - r[i + 3]) / RES;
+          if (ya === yb) continue;
+          const lo = Math.min(ya, yb), hi = Math.max(ya, yb);
+          for (let row = Math.ceil(lo - 0.5); row + 0.5 < hi; row++) { if (row < 0 || row >= GH) continue;
+            const x = xa + (xb - xa) * (row + 0.5 - ya) / (yb - ya); let a = rows.get(row); if (!a) rows.set(row, a = []); a.push(x); }
+        }
+        for (const [row, xs] of rows) { xs.sort((a, b) => a - b);
+          for (let k = 0; k + 1 < xs.length; k += 2) { const s = Math.max(0, Math.ceil(xs[k] - 0.5)), e = Math.min(GW - 1, Math.floor(xs[k + 1] - 0.5));
+            for (let ix = s; ix <= e; ix++) { own[row * GW + ix] = fi + 1; hit = true; } } }
+      }
+      if (!hit && f.parts.length) own[cellOf(f.parts[0].c[0], f.parts[0].c[1])] = fi + 1; // tiny islands still get one cell
+    });
+    return own;
+  }
+  // grow ownership ~12 cells into the sea so offshore quakes belong to the nearest coast
+  function dilate(own, D) {
+    const near = own.slice(); let front = [];
+    for (let i = 0; i < own.length; i++) if (own[i]) front.push(i);
+    for (let step = 0; step < D && front.length; step++) { const nx = [];
+      for (const i of front) { const iy = (i / GW) | 0, ix = i - iy * GW, v = near[i];
+        for (let dy = -1; dy <= 1; dy++) { const y = iy + dy; if (y < 0 || y >= GH) continue;
+          for (let dx = -1; dx <= 1; dx++) { const j = y * GW + (ix + dx + GW) % GW; if (!near[j]) { near[j] = v; nx.push(j); } } } }
+      front = nx; }
+    return near;
+  }
+  function frameParts(parts) {
+    let sx = 0, sy = 0, sz = 0;
+    for (const p of parts) { sx += p.u[0] * p.area; sy += p.u[1] * p.area; sz += p.u[2] * p.area; }
+    const n = Math.hypot(sx, sy, sz) || 1, c = [sx / n, sy / n, sz / n]; let ang = 0;
+    for (const p of parts) { const o = p.rings[0]; for (let i = 0; i < o.length; i += 2) ang = Math.max(ang, angBetween(c, uv(o[i], o[i + 1]))); }
+    return { ll: toLL(c), ang: ang / DEG };
+  }
+  const pip = (r, x, y) => { let ins = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) ins = !ins; } return ins; };
+  function partAt(f, lon, lat) {
+    for (const p of f.parts) { const b = p.bb; if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) continue; let ins = false; for (const r of p.rings) if (pip(r, lon, lat)) ins = !ins; if (ins) return p; }
+    let best = f.parts[0], bd = 9; const u = uv(lon, lat); for (const p of f.parts) { const d = angBetween(u, p.u); if (d < bd) { bd = d; best = p; } } return best;
+  }
+  // the clicked island plus anything within ~12° of it (keeps Alaska / Hawaii / overseas territories out of the frame)
+  const cluster = (f, seed) => { seed = seed || f.parts[0]; return f.parts.filter(p => angBetween(p.u, seed.u) < 12 * DEG); };
+
+  const Wd = features(world, 'countries'), Ud = features(us, 'states');
+  Wd.feats.forEach(f => { f.cont = contOf[f.id] || contOf[f.name] || null; });
+  const use = new Uint8Array(us.arcs.length);
+  for (const g of us.objects.states.geometries) for (const p of polysOf(g)) for (const r of p) for (const a of r) use[a < 0 ? ~a : a]++;
+  Ud.interior = Ud.arcs.filter((_, i) => use[i] > 1); // state-to-state lines only; coasts come from the country layer
+  const usIdx = Wd.feats.findIndex(f => f.id === '840'), ruIdx = Wd.feats.findIndex(f => f.id === '643');
+  const cOwn = rasterise(Wd.feats), cNear = dilate(cOwn, 12), sOwn = rasterise(Ud.feats), sNear = dilate(sOwn, 12);
+  const contAt = (ci, lon) => ci === ruIdx ? (lon < 60 ? 'EU' : 'AS') : Wd.feats[ci].cont; // Russia splits at the Urals
+  function locate(lon, lat, nearby) {
+    const i = cellOf(lon, lat), c = (nearby ? cNear : cOwn)[i] - 1;
+    if (c < 0) return null;
+    const s = c === usIdx ? (nearby ? sNear : sOwn)[i] - 1 : -1;
+    return { ci: c, k: contAt(c, lon), si: s >= 0 ? s : -1 };
+  }
+  return { W: Wd, U: Ud, usIdx, ruIdx, locate, frameParts, cluster, partAt };
+}
+
+// border line geometry from flat [lon,lat,...] rings, densified so long edges hug the sphere
+function lineGeo(rings, r) {
+  const pos = [];
+  for (const ring of rings) for (let i = 0; i < ring.length - 2; i += 2) {
+    const x0 = ring[i], y0 = ring[i + 1], x1 = ring[i + 2], y1 = ring[i + 3];
+    if (Math.abs(x1 - x0) > 90) continue;
+    if ((Math.abs(x0) > 179.9 && Math.abs(x1) > 179.9) || (y0 < -89.5 && y1 < -89.5)) continue; // antimeridian / pole cuts
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 1.5));
+    let a = ll2v(y0, x0, r);
+    for (let k = 1; k <= n; k++) { const b = ll2v(y0 + (y1 - y0) * k / n, x0 + (x1 - x0) * k / n, r); pos.push(a.x, a.y, a.z, b.x, b.y, b.z); a = b; }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return g;
+}
+const borderMat = new THREE.LineBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, depthWrite: false });
+const stateMat = new THREE.LineBasicMaterial({ color: 0xf2a93b, transparent: true, opacity: 0, depthWrite: false });
+const hiMat = new THREE.LineBasicMaterial({ color: 0xfff1c9, transparent: true, opacity: 0.95, depthWrite: false });
+let hiLine = null;
+
+const GEO_URLS = ['https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json', 'https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json'];
+async function loadGeo() {
+  try {
+    const [w, u] = await Promise.all(GEO_URLS.map(url => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })));
+    G = buildGeo(w, u);
+    globe.add(new THREE.LineSegments(lineGeo(G.W.arcs, R * 1.0025), borderMat));
+    globe.add(new THREE.LineSegments(lineGeo(G.U.interior, R * 1.003), stateMat));
+    for (const q of S.all) q.loc = G.locate(q.lon, q.lat, true);
+    refreshRegion(); buildLabels(); renderCrumbs();
+  } catch (e) {
+    console.warn('borders', e); $('crumbs').className = 'on'; $('crumbs').innerHTML = '<span class="hint">Country borders unavailable. Check your connection.</span>';
+  }
+}
+
+function inFocus(q) { const f = S.focus, L = q.loc; if (!f.lvl) return true; if (!L) return false; return f.lvl === 1 ? L.k === f.k : f.lvl === 2 ? L.ci === f.ci : L.si === f.si; }
+function regionName(f = S.focus) { return f.lvl === 1 ? CN[f.k] : f.lvl === 2 ? nice(G.W.feats[f.ci].name) : f.lvl === 3 ? G.U.feats[f.si].name : ''; }
+function refreshRegion() {
+  S.reg = S.focus.lvl && G ? S.shown.filter(inFocus) : S.shown;
+  const c = S.cnt = { k: {}, c: {}, s: {} };
+  for (const q of S.shown) { const L = q.loc; if (!L) continue; c.k[L.k] = (c.k[L.k] || 0) + 1; c.c[L.ci] = (c.c[L.ci] || 0) + 1; if (L.si >= 0) c.s[L.si] = (c.s[L.si] || 0) + 1; }
   renderStats(); renderList();
+}
+
+function distFor(ang) {
+  const w = stage.clientWidth, h = stage.clientHeight, off = w > 900 ? 392 : 0, tv = Math.tan(cam.fov / 2 * DEG);
+  const t = 0.86 * Math.min(tv, tv * (w - off) / h), a = Math.max(ang, 0.8) * DEG;
+  return THREE.MathUtils.clamp(Math.cos(a) + Math.sin(a) / t, 1.04, 5);
+}
+function setFocus(f, part) {
+  if (!G) return;
+  S.focus = f; let lat, lon, ang;
+  if (f.lvl === 0) flyTo(cam.position.clone().normalize(), 3.6, 1.25);
+  else {
+    if (f.lvl === 1) [lat, lon, ang] = CF[f.k];
+    else { const feat = f.lvl === 2 ? G.W.feats[f.ci] : G.U.feats[f.si], fr = G.frameParts(G.cluster(feat, part)); [lon, lat] = fr.ll; ang = fr.ang; }
+    const d = distFor(ang); flyTo(ll2v(lat, lon).normalize(), d, Math.max(1.02, Math.min(1.25, d * 0.8))); setSpin(false);
+  }
+  if (hiLine) { globe.remove(hiLine); hiLine.geometry.dispose(); hiLine = null; }
+  const feat = f.lvl === 2 ? G.W.feats[f.ci] : f.lvl === 3 ? G.U.feats[f.si] : null;
+  if (feat) { hiLine = new THREE.LineSegments(lineGeo(feat.parts.flatMap(p => p.rings), R * 1.0035), hiMat); globe.add(hiLine); }
+  buildLabels(); renderCrumbs(); refreshRegion();
+}
+function upLevel() { const f = S.focus; if (f.lvl === 3) setFocus({ lvl: 2, ci: f.ci, k: f.k }); else if (f.lvl === 2) setFocus({ lvl: 1, k: f.k }); else if (f.lvl === 1) setFocus({ lvl: 0 }); }
+// what a click on land does depends on how deep we already are
+function landClick(h) {
+  if (!h.k) return;
+  const f = S.focus, toCountry = () => setFocus({ lvl: 2, ci: h.ci, k: h.k }, G.partAt(G.W.feats[h.ci], h.lon, h.lat));
+  if (f.lvl === 0 || h.k !== f.k) return setFocus({ lvl: 1, k: h.k });
+  if (f.lvl === 1) return toCountry();
+  if (h.ci === G.usIdx && f.ci === G.usIdx && h.si >= 0) { if (f.lvl === 3 && f.si === h.si) return; return setFocus({ lvl: 3, ci: h.ci, si: h.si, k: h.k }, G.partAt(G.U.feats[h.si], h.lon, h.lat)); }
+  if (h.ci !== f.ci) return toCountry();
+}
+function landTip(h) {
+  if (!h.k) return '';
+  const f = S.focus, c = S.cnt, n = v => (v || 0).toLocaleString() + ((v || 0) === 1 ? ' quake' : ' quakes');
+  if (f.lvl === 0 || h.k !== f.k) return '<b>' + CN[h.k] + '</b><br><span class="tm">' + n(c.k[h.k]) + ' · click to zoom in</span>';
+  if (h.ci === G.usIdx && f.ci === G.usIdx && h.si >= 0) return '<b>' + esc(G.U.feats[h.si].name) + '</b><br><span class="tm">' + n(c.s[h.si]) + (f.si === h.si ? '' : ' · click to zoom in') + '</span>';
+  return '<b>' + esc(nice(G.W.feats[h.ci].name)) + '</b><br><span class="tm">' + n(c.c[h.ci]) + (f.lvl === 2 && f.ci === h.ci ? (h.ci === G.usIdx ? ' · click a state' : '') : ' · click to zoom in') + '</span>';
+}
+
+/* breadcrumb */
+let crumbAct = [];
+function renderCrumbs() {
+  const el = $('crumbs'), f = S.focus; if (!G) return;
+  const c = [['Globe', { lvl: 0 }]];
+  if (f.lvl >= 1) c.push([CN[f.k], { lvl: 1, k: f.k }]);
+  if (f.lvl >= 2) c.push([nice(G.W.feats[f.ci].name), { lvl: 2, ci: f.ci, k: f.k }]);
+  if (f.lvl >= 3) c.push([G.U.feats[f.si].name, f]);
+  crumbAct = c.map(x => x[1]);
+  const hint = f.lvl === 0 ? 'Click a continent to zoom in' : f.lvl === 1 ? 'Click a country' : f.lvl === 2 && f.ci === G.usIdx ? 'Click a state' : 'Esc to go back';
+  el.innerHTML = c.map(([t], i) => (i ? '<i>›</i>' : '') + (i === c.length - 1 ? '<b>' + esc(t) + '</b>' : '<button data-i="' + i + '">' + esc(t) + '</button>')).join('') + '<span class="hint' + (f.lvl ? '' : ' h0') + '">' + hint + '</span>';
+  el.className = 'on';
+}
+$('crumbs').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) setFocus(crumbAct[+b.dataset.i]); });
+
+/* map labels: continents on the globe view, countries inside a continent, states inside the US */
+const labEl = $('labels'); let labs = [];
+function buildLabels() {
+  labEl.innerHTML = ''; labs = []; if (!G) return;
+  const f = S.focus;
+  const add = (text, lat, lon, cls, go, pri) => { const b = document.createElement('button'); b.textContent = text; if (cls) b.className = cls; b.onclick = go; labEl.appendChild(b); labs.push({ el: b, v: ll2v(lat, lon).normalize(), pri, w: 0, h: 0 }); };
+  if (f.lvl === 0) for (const k in CL) add(CN[k], CL[k][0], CL[k][1], 'lc', () => setFocus({ lvl: 1, k }), 1);
+  else if (f.lvl >= 2 && f.ci === G.usIdx) {
+    G.U.feats.forEach((s, si) => { const c = s.parts[0].c; add(s.name, c[1], c[0], f.si === si ? 'on' : '', () => setFocus({ lvl: 3, ci: G.usIdx, si, k: 'NA' }), f.si === si ? 1e9 : s.area); });
+    for (const n of ['Canada', 'Mexico']) { const ci = G.W.feats.findIndex(x => x.name === n), c = G.W.feats[ci].parts[0].c; add(n, c[1], c[0], 'nb', () => setFocus({ lvl: 2, ci, k: 'NA' }), 1e3); }
+  } else G.W.feats.forEach((c, ci) => {
+    if (ci === G.ruIdx ? f.k !== 'AS' : c.cont !== f.k) return;
+    const on = f.lvl === 2 && f.ci === ci; if (!on && c.area < (f.lvl === 1 ? 1.2 : 0.05)) return;
+    const p = c.parts[0].c; add(nice(c.name), p[1], p[0], on ? 'on' : '', () => setFocus({ lvl: 2, ci, k: f.k }), on ? 1e9 : c.area);
+  });
+  labs.sort((a, b) => b.pri - a.pri);
+  for (const L of labs) { L.w = L.el.offsetWidth; L.h = L.el.offsetHeight; }
+}
+function updateLabels() {
+  if (!labs.length) return;
+  const r = renderer.domElement.getBoundingClientRect(), d = cam.position.length(), hz = 1 / d; camDir.copy(cam.position).normalize();
+  const placed = [];
+  for (const L of labs) {
+    const face = L.v.dot(camDir); let ok = face > hz + 0.015, x = 0, y = 0;
+    if (ok) { proj.copy(L.v).multiplyScalar(R * 1.004).project(cam); x = (proj.x + 1) / 2 * r.width + r.left; y = (1 - proj.y) / 2 * r.height + r.top;
+      const a = [x - L.w / 2 - 3, y - L.h / 2 - 2, x + L.w / 2 + 3, y + L.h / 2 + 2];
+      ok = a[0] > 0 && a[2] < innerWidth && a[1] > 0 && a[3] < innerHeight && !placed.some(b => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
+      if (ok) placed.push(a); }
+    L.el.style.visibility = ok ? 'visible' : 'hidden';
+    if (ok) { L.el.style.transform = 'translate(' + (x - L.w / 2).toFixed(1) + 'px,' + (y - L.h / 2).toFixed(1) + 'px)'; L.el.style.opacity = Math.min(1, (face - hz) * 6).toFixed(2); }
+  }
 }
 
 /* ---------- panel ---------- */
 const ago = t => { const m = (Date.now() - t) / 60000; return m < 1 ? 'just now' : m < 60 ? Math.round(m) + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
 const fmtT = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const FEEDN = { all_hour: 'in the past hour', all_day: 'in the past day', '2.5_week': 'of M2.5+ in the past week', '4.5_month': 'of M4.5+ in the past month' };
+const FEEDS = { all_hour: 'Past hour', all_day: 'Past day', '2.5_week': 'M2.5+, past week', '4.5_month': 'M4.5+, past month' };
 function renderStats() {
-  const s = S.shown, big = s.reduce((a, q) => !a || q.mag > a.mag ? q : a, null);
-  $('title').innerHTML = '<span class="n">' + s.length.toLocaleString() + '</span>' + (s.length === 1 ? ' earthquake ' : ' earthquakes ') + esc(FEEDN[S.feed] || '');
-  $('sub').textContent = big ? 'Largest: M' + big.mag.toFixed(1) + ' ' + big.place : 'Nothing matches these filters.';
+  const s = S.reg, big = s.reduce((a, q) => !a || q.mag > a.mag ? q : a, null), reg = S.focus.lvl && G;
+  $('title').innerHTML = '<span class="n">' + s.length.toLocaleString() + '</span>' + (s.length === 1 ? ' earthquake ' : ' earthquakes ') + (reg ? 'in ' + esc(regionName()) : esc(FEEDN[S.feed] || ''));
+  $('sub').textContent = (reg ? FEEDS[S.feed] + ' · ' : '') + (big ? 'Largest: M' + big.mag.toFixed(1) + ' ' + big.place : 'Nothing matches these filters.');
   $('sN').textContent = s.length.toLocaleString();
   $('sMax').textContent = big ? 'M' + big.mag.toFixed(1) : '–';
   $('sHr').textContent = s.filter(q => Date.now() - q.time < 864e5).length.toLocaleString();
 }
 function renderList() {
-  const arr = S.shown.slice().sort(S.sort === 'time' ? (a, b) => b.time - a.time : (a, b) => b.mag - a.mag).slice(0, 150);
-  $('lhT').textContent = (S.sort === 'time' ? 'Latest' : 'Largest') + (S.shown.length > 150 ? ' 150' : '');
+  const arr = S.reg.slice().sort(S.sort === 'time' ? (a, b) => b.time - a.time : (a, b) => b.mag - a.mag).slice(0, 150);
+  $('lhT').textContent = (S.sort === 'time' ? 'Latest' : 'Largest') + (S.reg.length > 150 ? ' 150' : '') + (S.focus.lvl && G ? ' · ' + regionName() : '');
   $('list').innerHTML = arr.map(q => '<li><button data-id="' + esc(q.id) + '"' + (S.sel === q ? ' class="on"' : '') + '><span class="mg" style="background:' + cssOf(q) + '">' + q.mag.toFixed(1) + '</span><span class="pl">' + esc(q.place) + '</span><span class="ag">' + ago(q.time) + '</span></button></li>').join('') || '<li class="sub" style="padding:10px">No earthquakes match.</li>';
 }
 
 /* ---------- selection, tooltip, fly-to ---------- */
-let fly = null;
-function select(q, flyTo) {
+let fly = null; const tq = new THREE.Quaternion();
+function flyTo(dir, dist, minAfter = ctl.minDistance) {
+  const d0 = cam.position.length(), from = cam.position.clone().normalize();
+  ctl.minDistance = Math.min(minAfter, d0, dist);
+  fly = { from, q: new THREE.Quaternion().setFromUnitVectors(from, dir.clone().normalize()), d0, d1: dist, minAfter, t: 0 };
+}
+ctl.addEventListener('start', () => { if (fly) { ctl.minDistance = Math.min(fly.minAfter, cam.position.length()); fly = null; } });
+function select(q, flyIt) {
   S.sel = q; renderList();
   if (!q) { $('card').style.display = 'none'; selMark.visible = false; return; }
-  place(selMark, q.v.clone().normalize().multiplyScalar(R * 1.004), 0.02 + q.mag * 0.006); selMark.visible = true;
+  place(selMark, q.n.clone().multiplyScalar(R * 1.004), 1); selMark.userData.s = 0.02 + q.mag * 0.006; selMark.visible = true;
   $('cardB').innerHTML = '<h2 style="color:' + cssOf(q) + '">M' + q.mag.toFixed(1) + '</h2><div>' + esc(q.place) + '</div><dl>' +
     '<dt>When</dt><dd>' + esc(fmtT(q.time)) + '</dd><dt></dt><dd>' + esc(ago(q.time)) + '</dd>' +
     '<dt>Depth</dt><dd>' + q.depth + ' km (' + (q.depth * 0.621).toFixed(0) + ' mi)</dd>' +
@@ -258,8 +527,7 @@ function select(q, flyTo) {
     (q.tsunami ? '<dt>Tsunami</dt><dd style="color:#ff8c3a">flag raised</dd>' : '') +
     '</dl><a href="https://earthquake.usgs.gov/earthquakes/eventpage/' + encodeURIComponent(q.id) + '" target="_blank" rel="noopener">USGS event page →</a>';
   $('card').style.display = 'block';
-  if (flyTo) { const wp = q.v.clone().normalize().applyQuaternion(globe.quaternion); const d = Math.min(cam.position.length(), 2.4);
-    fly = { from: cam.position.clone(), to: wp.multiplyScalar(d), t: 0 }; setSpin(false); }
+  if (flyIt) { flyTo(q.n.clone(), Math.min(cam.position.length(), 2.4)); setSpin(false); }
 }
 $('cx').onclick = () => select(null);
 $('list').addEventListener('click', e => { const b = e.target.closest('button[data-id]'); if (!b) return; const q = S.all.find(x => x.id === b.dataset.id); if (q) select(q, true); });
@@ -267,21 +535,38 @@ $('list').addEventListener('click', e => { const b = e.target.closest('button[da
 const tip = $('tip'), proj = new THREE.Vector3(), camDir = new THREE.Vector3();
 function pick(cx, cy) {
   const r = renderer.domElement.getBoundingClientRect(); let best = null, bd = 18 * 18;
-  camDir.copy(cam.position).normalize();
-  for (let i = 0; i < Math.min(S.shown.length, MAXQ); i++) { const q = S.shown[i];
-    const w = q.v.clone().applyQuaternion(globe.quaternion); if (w.clone().normalize().dot(camDir) < 0.15) continue;
-    proj.copy(w).project(cam); const x = (proj.x + 1) / 2 * r.width + r.left, y = (1 - proj.y) / 2 * r.height + r.top, d = (x - cx) ** 2 + (y - cy) ** 2;
+  camDir.copy(cam.position).normalize(); const hz = 1 / cam.position.length() + 0.01;
+  for (let i = 0; i < S.list.length; i++) { const q = S.list[i];
+    if (q.n.dot(camDir) < hz) continue;
+    proj.copy(q.v).project(cam); const x = (proj.x + 1) / 2 * r.width + r.left, y = (1 - proj.y) / 2 * r.height + r.top, d = (x - cx) ** 2 + (y - cy) ** 2;
     if (d < bd || (best && d < bd * 1.5 && q.mag > best.mag)) { bd = Math.min(bd, d); best = q; } }
   return best;
 }
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), sph = new THREE.Sphere(new THREE.Vector3(), R), hitV = new THREE.Vector3();
+function landAt(cx, cy) {
+  if (!G) return null;
+  const r = renderer.domElement.getBoundingClientRect(); ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ndc, cam); if (!ray.ray.intersectSphere(sph, hitV)) return null;
+  const [lat, lon] = v2ll(hitV), L = G.locate(lon, lat, false); return L && { ...L, lat, lon };
+}
 let down = null;
+const showTip = (html, e) => { tip.innerHTML = html; tip.style.left = Math.min(e.clientX + 14, innerWidth - 270) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; tip.style.opacity = 1; renderer.domElement.style.cursor = 'pointer'; };
 renderer.domElement.addEventListener('pointermove', e => {
-  if (e.pointerType !== 'mouse') return; const q = pick(e.clientX, e.clientY);
-  if (q) { tip.innerHTML = '<b style="color:' + cssOf(q) + '">M' + q.mag.toFixed(1) + '</b> ' + esc(q.place) + '<br><span style="color:#c9b595">' + esc(ago(q.time)) + ' · ' + q.depth + ' km deep</span>';
-    tip.style.left = Math.min(e.clientX + 14, innerWidth - 270) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; tip.style.opacity = 1; renderer.domElement.style.cursor = 'pointer'; }
-  else { tip.style.opacity = 0; renderer.domElement.style.cursor = 'grab'; } });
+  if (e.pointerType !== 'mouse' || e.buttons) { tip.style.opacity = 0; return; }
+  const q = pick(e.clientX, e.clientY);
+  if (q) return showTip('<b style="color:' + cssOf(q) + '">M' + q.mag.toFixed(1) + '</b> ' + esc(q.place) + '<br><span class="tm">' + esc(ago(q.time)) + ' · ' + q.depth + ' km deep</span>', e);
+  const h = landAt(e.clientX, e.clientY), html = h && landTip(h);
+  if (html) return showTip(html, e);
+  tip.style.opacity = 0; renderer.domElement.style.cursor = 'grab'; });
+renderer.domElement.addEventListener('pointerleave', () => { tip.style.opacity = 0; });
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-renderer.domElement.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; const q = pick(e.clientX, e.clientY); select(q, false); });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  const q = pick(e.clientX, e.clientY); if (q) return select(q, false);
+  if (S.sel) select(null);
+  const h = landAt(e.clientX, e.clientY); if (h) { tip.style.opacity = 0; landClick(h); } });
+renderer.domElement.addEventListener('dblclick', e => { if (!pick(e.clientX, e.clientY) && !landAt(e.clientX, e.clientY)) upLevel(); });
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (S.sel) select(null); else upLevel(); });
 
 /* ---------- controls ---------- */
 const press = (b, on) => b.setAttribute('aria-pressed', on);
@@ -309,7 +594,7 @@ $('playB').onclick = () => { if (S.playing) return stopPlay(); S.playing = true;
 /* ---------- data ---------- */
 let refreshT = null;
 function ingest(rows, live, note) {
-  S.all = rows.map(r => ({ ...r, v: ll2v(r.lat, r.lon, R * 1.001) })).filter(q => q.mag != null).sort((a, b) => b.time - a.time);
+  S.all = rows.map(r => { const v = ll2v(r.lat, r.lon, R * 1.001); return { ...r, v, n: v.clone().normalize(), loc: G ? G.locate(r.lon, r.lat, true) : null }; }).filter(q => q.mag != null).sort((a, b) => b.time - a.time);
   S.tMax = S.all.length ? S.all[0].time : Date.now(); S.tMin = S.all.length ? S.all[S.all.length - 1].time : S.tMax - 1;
   S.live = live; $('pill').classList.toggle('live', live); $('status').textContent = note;
   const keep = S.sel && S.all.find(q => q.id === S.sel.id);
@@ -342,14 +627,23 @@ const ro = new ResizeObserver(resize); ro.observe(stage); resize();
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime();
-  if (fly) { fly.t = Math.min(1, fly.t + 0.018); const e = 1 - Math.pow(1 - fly.t, 3);
-    const len = THREE.MathUtils.lerp(fly.from.length(), fly.to.length(), e) + Math.sin(e * Math.PI) * 0.6;
-    cam.position.copy(fly.from.clone().normalize().lerp(fly.to.clone().normalize(), e).normalize().multiplyScalar(len)); if (fly.t >= 1) fly = null; }
-  for (const m of rings.children) { const u = m.userData, k = ((t * 0.55 + u.ph) % 1); place(m, u.v, 0.004 + k * u.max); m.material.opacity = (1 - k) * 0.9; }
-  if (selMark.visible) selMark.material.opacity = 0.55 + Math.sin(t * 4) * 0.35;
-  ctl.update(); renderer.render(scene, cam);
+  if (fly) { fly.t = Math.min(1, fly.t + 0.016); const e = 1 - Math.pow(1 - fly.t, 3), ang = 2 * Math.acos(Math.min(1, Math.abs(fly.q.w)));
+    const len = THREE.MathUtils.lerp(fly.d0, fly.d1, e) + Math.sin(e * Math.PI) * Math.min(0.6, ang * 0.35);
+    tq.identity().slerp(fly.q, e); cam.position.copy(fly.from).applyQuaternion(tq).multiplyScalar(len);
+    if (fly.t >= 1) { ctl.minDistance = fly.minAfter; fly = null; } }
+  ctl.update();
+  const dist = cam.position.length(), ms = THREE.MathUtils.clamp((dist - 1) / 2.4, 0.05, 1);
+  if (Math.abs(ms - S.ms) > S.ms * 0.05) { S.ms = ms; placeMarkers(); }
+  for (const m of rings.children) { const u = m.userData, k = ((t * 0.55 + u.ph) % 1); place(m, u.v, (0.004 + k * u.max) * Math.pow(S.ms, 0.7)); m.material.opacity = (1 - k) * 0.9; }
+  if (selMark.visible) { selMark.material.opacity = 0.55 + Math.sin(t * 4) * 0.35; selMark.scale.setScalar(selMark.userData.s * Math.pow(S.ms, 0.75)); }
+  // borders fade in as you come closer; state lines only around the US
+  const bw = G ? Math.max(S.focus.lvl ? 0.42 : 0, 0.5 * smooth(3.3, 2.2, dist)) : 0, sw = G && S.focus.lvl >= 2 && S.focus.ci === G.usIdx ? 0.5 : 0;
+  borderMat.opacity += (bw - borderMat.opacity) * 0.08; stateMat.opacity += (sw - stateMat.opacity) * 0.08;
+  const lz = smooth(1.15, 2.4, dist); landMat.opacity = 0.35 + 0.5 * lz; landMat.size = 0.0145 * (0.45 + 0.55 * lz);
+  updateLabels();
+  renderer.render(scene, cam);
 });
-drawLegend(); load();
+drawLegend(); load(); loadGeo();
 }
 </script>
 </body>
