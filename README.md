@@ -21,6 +21,8 @@ The goal is to make global seismic activity approachable, visual and explorable 
 - **Seismic spikes and hexagonal pulses:** larger magnitudes produce taller visual markers; recent events have animated pulse rings.
 - **Tectonic plate boundaries:** toggle the violet boundary overlay.
 - **Timeline replay:** scrub or play through the currently loaded observation window.
+- **Drill-down regions:** click a continent to fly in and reveal country borders and names; click a country to zoom closer; inside the United States, click a state. Breadcrumbs, <kbd>Esc</kbd> or a double-click on the ocean take you back out.
+- **Regional stats and list:** while zoomed in, the headline, statistics and event list cover only the focused continent, country or state.
 - **Event details:** select an earthquake from the globe or list and follow its link to the original USGS event page.
 - **Summary statistics:** number of filtered events, largest magnitude and count within the previous 24 hours.
 - **Responsive Hive-inspired design:** honey-amber accents, dark backgrounds and a compact mobile control panel.
@@ -46,11 +48,11 @@ All application logic runs in the browser. The repository contains a single `ind
 | 3D rendering | Three.js r147 and OrbitControls |
 | Application | HTML, CSS and vanilla JavaScript |
 | Earthquake data | USGS GeoJSON summary feeds |
-| Geographic geometry | Embedded land and tectonic boundary coordinates |
+| Geographic geometry | Embedded land and tectonic boundary coordinates; country borders from [world-atlas](https://github.com/topojson/world-atlas) (Natural Earth 1:50m) and US states from [us-atlas](https://github.com/topojson/us-atlas), both loaded from jsDelivr |
 | Hosting | GitHub Pages-compatible static site |
 | Preferences | Browser localStorage (minimum magnitude) |
 
-Three.js and its controls are loaded from jsDelivr; fonts are loaded from Google Fonts. No API key, application server, database or build step is required.
+Three.js, its controls and the border data are loaded from jsDelivr; fonts are loaded from Google Fonts. No API key, application server, database or build step is required.
 
 ## Run locally
 
@@ -73,6 +75,8 @@ Earthquake observations come from the [USGS Earthquake Hazards Program](https://
 - USGS event parameters may be revised as additional observations become available.
 - The renderer caps displayed globe markers at 12,000 events.
 - The application includes a fallback reader for `quakes.json`, but no snapshot file is currently shipped in the repository. If the live feed cannot be reached, an offline error may be displayed.
+- Regional counts include quakes on land plus those within roughly 250 km (about 155 mi) of the nearest coast, so offshore events near Japan, Chile or Alaska count toward that country. Events in open ocean only appear in the world view.
+- Russia is counted in Europe west of 60°E and in Asia east of it.
 - This is an educational and exploratory visualization, **not an earthquake prediction system or an emergency warning service**. Consult official authorities for alerts and safety information.
 
 ## Ideas for future development
@@ -81,7 +85,8 @@ Potential extensions, not implemented features:
 
 - Historical earthquake archives and longer replay windows.
 - Downloadable filtered event data.
-- Regional exploration and comparison.
+- Comparing regions side by side.
+- State and province borders beyond the United States.
 - Optional seismic sonification.
 - Automated feed and browser health checks.
 
